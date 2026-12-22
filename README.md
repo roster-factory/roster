@@ -21,7 +21,7 @@ other's work. You make the calls that need a person.
   answer while they work on others.
 - **Agents learn.** A miss becomes a short lesson that later sessions receive when they claim a
   ticket.
-- **Watch it live.** `roster web` opens a read-only board that updates as your agents work.
+- **Watch it live.** The Roster desktop app shows a read-only board that updates as your agents work.
 
 Roster is one command that keeps its data in a local SQLite database. It never starts agents.
 It works with any coding agent that can run a shell command, such as Claude Code, Codex,
