@@ -30,12 +30,16 @@ concurrency:
 env:
   SOURCE: decimozs/roster
   SHA: ${{ inputs.sha }}
+  HAS_TOKEN: ${{ secrets.SOURCE_TOKEN != '' }}
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - name: Wait for the push to reach the source repository
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Add the SOURCE_TOKEN secret in Settings, Secrets and variables, Actions." && exit 1
+          fi
           if ! printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "::error::sha must be a full commit SHA." && exit 1
           fi
@@ -80,7 +84,7 @@ jobs:
           node-version: "24"
       - run: bun --cwd apps/www run build
       - name: Report the result on the commit
-        if: always()
+        if: always() && env.HAS_TOKEN == 'true'
         run: |
           case "$RESULT" in
             success) state=success ;;
