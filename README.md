@@ -65,11 +65,13 @@ The install command avoids this.
 Open your coding agent in your project and paste:
 
 ```text
-Set up Roster in this project.
+Set up Roster for this project.
 
-1. If the `roster` command is missing, install it with: curl -fsSL https://github.com/roster-factory/roster/releases/latest/download/install.sh | sh
-2. Run `roster adapt --dry-run`, compare the proposal with this repository, and show me the agents and checks. If I agree, run `roster adapt`. It also adds the skill and a note about Roster to AGENTS.md and CLAUDE.md.
-3. Tell me which agents I can start and what to say to each one.
+If the `roster` command is missing, install it first:
+curl -fsSL https://github.com/roster-factory/roster/releases/latest/download/install.sh | sh
+
+Then run `roster skill print roster-setup` and follow it. Ask me how I want to work
+before you change anything.
 ```
 
 Then give it work:
