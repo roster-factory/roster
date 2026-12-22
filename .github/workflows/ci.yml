@@ -101,7 +101,7 @@ jobs:
     needs: check
     if: inputs.ref == 'main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    concurrency: publish-copies
+    concurrency: publish-${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
