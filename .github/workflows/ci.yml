@@ -1,0 +1,116 @@
+# Checks Roster's private source repository on the free runners of this public repository.
+# The source is never copied here: each run checks out one commit with SOURCE_TOKEN and
+# reports the result on that commit. Edit this file in the source repository, under
+# .github/org/roster. A push there starts a run through .githooks/pre-push, or start one with:
+#   gh workflow run ci.yml -R roster-factory/roster -f sha=<commit> -f ref=<branch>
+name: CI
+run-name: CI ${{ inputs.ref }} ${{ inputs.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA to check
+        required: true
+      ref:
+        description: Branch or tag that the commit was pushed to
+        required: true
+  workflow_call:
+    inputs:
+      sha:
+        type: string
+        required: true
+      ref:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ inputs.ref }}
+  cancel-in-progress: true
+env:
+  SOURCE: decimozs/roster
+  SHA: ${{ inputs.sha }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for the push to reach the source repository
+        run: |
+          if ! printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::sha must be a full commit SHA." && exit 1
+          fi
+          for _ in $(seq 36); do
+            gh api "repos/$SOURCE/commits/$SHA" --silent 2>/dev/null && exit 0
+            sleep 5
+          done
+          echo "::error::$SHA isn't in $SOURCE. Push it first." && exit 1
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+      - name: Mark the commit as being checked
+        run: gh api "repos/$SOURCE/statuses/$SHA" --silent -f state=pending -f context=CI -f target_url="$RUN"
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ inputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: bun lint
+      - run: bun fmt --check .agents AGENTS.md apps/cli apps/desktop apps/www/src/content/docs README.md package.json
+      - run: bun --cwd apps/cli check
+      - run: bun --cwd apps/desktop check
+      # These tests start the CLI many times, which is slow on a busy runner.
+      - run: bun test apps/cli --timeout 20000
+      - run: bun test apps/www
+      - run: bun run test:package
+      - run: bun run build:release
+      - run: bun run test:install
+      - run: bun run test:golden
+      # Electron needs a display, so the desktop tests run in a virtual one.
+      - run: xvfb-run -a bun run test:desktop
+      - run: bun run check:docs
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: bun --cwd apps/www run build
+      - name: Report the result on the commit
+        if: always()
+        run: |
+          case "$RESULT" in
+            success) state=success ;;
+            cancelled) state=error ;;
+            *) state=failure ;;
+          esac
+          gh api "repos/$SOURCE/statuses/$SHA" --silent -f state="$state" -f context=CI -f target_url="$RUN"
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+          RESULT: ${{ job.status }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  # After main passes, update the copies in this organization. See .github/org/publish.sh.
+  publish:
+    needs: check
+    if: inputs.ref == 'main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency: publish-copies
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [skills, www, roster]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ inputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: .github/org/publish.sh ${{ matrix.name }}
+        env:
+          # A fine-grained token that can write contents and workflows in the three repositories.
+          GH_TOKEN: ${{ secrets.ROSTER_FACTORY_TOKEN }}

@@ -1,0 +1,134 @@
+# Publishes a release of Roster in this repository from a version tag in the private source
+# repository: the CLI files that install.sh downloads, and the desktop app. Edit this file in
+# the source repository, under .github/org/roster. To release, set the version in
+# apps/cli/package.json and apps/desktop/package.json, push a matching tag there, then run:
+#   gh workflow run release.yml -R roster-factory/roster -f tag=v0.1.0
+# bun run release:local does the same from a Mac.
+name: Release
+run-name: Release ${{ inputs.tag }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to release, such as v0.1.0
+        required: true
+permissions:
+  contents: read
+env:
+  SOURCE: decimozs/roster
+  TAG: ${{ inputs.tag }}
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+    steps:
+      - id: tag
+        name: Find the tagged commit
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::tag must look like v0.1.0." && exit 1
+          fi
+          echo "sha=$(gh api "repos/$SOURCE/commits/$TAG" --jq .sha)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+  check:
+    needs: resolve
+    uses: ./.github/workflows/ci.yml
+    with:
+      sha: ${{ needs.resolve.outputs.sha }}
+      ref: ${{ inputs.tag }}
+    secrets: inherit
+  build:
+    needs: [resolve, check]
+    strategy:
+      matrix:
+        include:
+          - { target: darwin-arm64, runner: macos-15 }
+          - { target: darwin-x64, runner: macos-15-intel }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: linux-x64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - name: Check that the tag matches the versions
+        run: |
+          test "$TAG" = "v$(bun -p 'require("./apps/cli/package.json").version')"
+          test "$TAG" = "v$(bun -p 'require("./apps/desktop/package.json").version')"
+      - run: bun install --frozen-lockfile
+      - run: bun run build:release ${{ matrix.target }}
+      - run: bun run test:install
+      - run: bun run test:golden
+        env:
+          ROSTER_BIN: dist/release/${{ matrix.target }}/roster
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/release/*.tar.gz
+            dist/release/SHA256SUMS
+          if-no-files-found: error
+  desktop:
+    needs: [resolve, check]
+    # A Mac builds the desktop app for macOS and Linux, as bun run release:local does.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - run: bun run package:desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop
+          path: |
+            dist/desktop-release/*.dmg
+            dist/desktop-release/*.AppImage
+            dist/desktop-release/*.deb
+          if-no-files-found: error
+  publish:
+    needs: [resolve, build, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+          sparse-checkout: install.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: builds
+      - name: Publish the release
+        run: |
+          cat builds/*/SHA256SUMS > SHA256SUMS
+          set -- install.sh SHA256SUMS builds/*/*.tar.gz builds/desktop/*
+          # A release published with bun run release:local gets these files in place of its own.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$@"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "Roster $TAG" \
+              --notes "Follow the [quick start](https://roster.marlonmartin.com/docs/quick-start/)." \
+              "$@"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
