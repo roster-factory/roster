@@ -99,6 +99,8 @@ jobs:
             dist/desktop-release/*.dmg
             dist/desktop-release/*.AppImage
             dist/desktop-release/*.deb
+            dist/desktop-release/Roster.png
+            dist/desktop-release/SHA256SUMS
           if-no-files-found: error
   publish:
     needs: [resolve, build, desktop]
@@ -119,8 +121,9 @@ jobs:
           path: builds
       - name: Publish the release
         run: |
+          # One SHA256SUMS lists every file, so install.sh can check the desktop app too.
           cat builds/*/SHA256SUMS > SHA256SUMS
-          set -- install.sh SHA256SUMS builds/*/*.tar.gz builds/desktop/*
+          set -- install.sh SHA256SUMS builds/*/*.tar.gz builds/desktop/Roster*
           # A release published with bun run release:local gets these files in place of its own.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$@"

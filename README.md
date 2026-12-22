@@ -29,15 +29,36 @@ Cursor, Gemini CLI, OpenCode, and GitHub Copilot.
 
 ## Install
 
-Roster is in beta. This repository holds the downloads, and the first release will appear
-under [Releases](https://github.com/roster-factory/roster/releases). Then install it on macOS
-or Linux, or inside WSL on Windows:
+Roster is in beta. This repository holds the downloads in
+[Releases](https://github.com/roster-factory/roster/releases). Install it on macOS or Linux, or
+inside WSL on Windows:
 
 ```sh
 curl -fsSL https://github.com/roster-factory/roster/releases/latest/download/install.sh | sh
 ```
 
 To update, run the same command again.
+
+### Desktop app
+
+The desktop app shows the board as your agents work. Install it with the `roster` command:
+
+```sh
+curl -fsSL https://github.com/roster-factory/roster/releases/latest/download/install.sh | sh -s -- --desktop
+```
+
+Or download it:
+
+| System            | Download                                                                                                                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS, Apple chip | [Roster-mac-arm64.dmg](https://github.com/roster-factory/roster/releases/latest/download/Roster-mac-arm64.dmg)                                                                                                 |
+| macOS, Intel      | [Roster-mac-x64.dmg](https://github.com/roster-factory/roster/releases/latest/download/Roster-mac-x64.dmg)                                                                                                     |
+| Linux x64         | [AppImage](https://github.com/roster-factory/roster/releases/latest/download/Roster-linux-x86_64.AppImage) or [.deb](https://github.com/roster-factory/roster/releases/latest/download/Roster-linux-amd64.deb) |
+| Linux Arm         | [AppImage](https://github.com/roster-factory/roster/releases/latest/download/Roster-linux-arm64.AppImage) or [.deb](https://github.com/roster-factory/roster/releases/latest/download/Roster-linux-arm64.deb)  |
+
+The macOS app isn't signed by Apple yet, so macOS blocks a downloaded copy the first time you
+open it. Open System Settings, go to Privacy & Security, and click Open Anyway next to Roster.
+The install command avoids this.
 
 ## Get started
 
