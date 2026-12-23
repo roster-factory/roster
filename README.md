@@ -37,7 +37,7 @@ inside WSL on Windows:
 curl -fsSL https://github.com/roster-factory/roster/releases/latest/download/install.sh | sh
 ```
 
-To update, run the same command again.
+To update, run `roster upgrade`. Add `--desktop` to update the app too.
 
 ### Desktop app
 
