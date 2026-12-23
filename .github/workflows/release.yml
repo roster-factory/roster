@@ -39,15 +39,18 @@ jobs:
       sha: ${{ needs.resolve.outputs.sha }}
       ref: ${{ inputs.tag }}
     secrets: inherit
+  # Bun builds the macOS executables on Linux too, so no build waits for a hosted Mac, which
+  # can take hours to free up. The desktop job tests them on a Mac. The builds run alongside
+  # check, and nothing is published until both pass.
   build:
-    needs: [resolve, check]
+    needs: resolve
     strategy:
       matrix:
         include:
-          - { target: darwin-arm64, runner: macos-15 }
-          - { target: darwin-x64, runner: macos-15-intel }
-          - { target: linux-arm64, runner: ubuntu-24.04-arm }
-          - { target: linux-x64, runner: ubuntu-24.04 }
+          - { target: darwin-arm64, runner: ubuntu-24.04, test: false }
+          - { target: darwin-x64, runner: ubuntu-24.04, test: false }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, test: true }
+          - { target: linux-x64, runner: ubuntu-24.04, test: true }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -65,8 +68,10 @@ jobs:
           test "$TAG" = "v$(bun -p 'require("./apps/desktop/package.json").version')"
       - run: bun install --frozen-lockfile
       - run: bun run build:release ${{ matrix.target }}
-      - run: bun run test:install
-      - run: bun run test:golden
+      - if: matrix.test
+        run: bun run test:install
+      - if: matrix.test
+        run: bun run test:golden
         env:
           ROSTER_BIN: dist/release/${{ matrix.target }}/roster
       - uses: actions/upload-artifact@v7
@@ -77,8 +82,9 @@ jobs:
             dist/release/SHA256SUMS
           if-no-files-found: error
   desktop:
-    needs: [resolve, check]
-    # A Mac builds the desktop app for macOS and Linux, as bun run release:local does.
+    needs: [resolve, check, build]
+    # A Mac tests the macOS executables, then builds the desktop app for macOS and Linux, as
+    # bun run release:local does. The command is already out by then.
     runs-on: macos-15
     steps:
       # Its own cache folder, so a half-extracted download from another run is never reused.
@@ -93,6 +99,21 @@ jobs:
         with:
           bun-version: "1.5.0"
       - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          path: builds
+          pattern: darwin-*
+      - name: Test the macOS executables
+        run: |
+          tar -xzf builds/darwin-arm64/roster-darwin-arm64.tar.gz -C builds/darwin-arm64
+          ROSTER_BIN=builds/darwin-arm64/roster bun run test:golden
+          tar -xzf builds/darwin-x64/roster-darwin-x64.tar.gz -C builds/darwin-x64
+          # Rosetta runs the Intel build here. Without it, check that it starts at all on the next Mac.
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            ROSTER_BIN=builds/darwin-x64/roster bun run test:golden
+          else
+            echo "::warning::This Mac has no Rosetta, so the darwin-x64 build wasn't tested."
+          fi
       # electron-builder sometimes loses a tool it is still unpacking. A second try starts clean.
       - name: Package the desktop app
         run: |
@@ -114,7 +135,7 @@ jobs:
   # The CLI goes out as soon as its builds pass. The desktop app follows in publish-desktop,
   # so a Mac runner that GitHub can't find doesn't hold back the command.
   publish:
-    needs: [resolve, build]
+    needs: [resolve, check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
