@@ -19,7 +19,7 @@ other's work. You make the calls that need a person.
   ticket's criteria.
 - **You stay in charge.** Agents ask before critical steps, and that ticket waits for your
   answer while they work on others.
-- **Agents learn.** A miss becomes a short lesson that later sessions receive when they claim a
+- **Agents learn.** A miss becomes a short memory that later sessions receive when they claim a
   ticket.
 - **Watch it live.** The Roster desktop app shows a read-only board that updates as your agents work.
 
