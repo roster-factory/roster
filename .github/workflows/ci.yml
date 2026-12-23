@@ -76,6 +76,8 @@ jobs:
       - run: bun run build:release
       - run: bun run test:install
       - run: bun run test:golden
+      # A release runs the scenario with the built executable, so check that here too.
+      - run: bun apps/cli/tests/golden/run.ts --binary
       # Electron needs a display, so the desktop tests run in a virtual one.
       - run: xvfb-run -a bun run test:desktop
       - run: bun run check:docs

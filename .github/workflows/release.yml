@@ -69,7 +69,7 @@ jobs:
       - run: bun run test:golden
         env:
           ROSTER_BIN: dist/release/${{ matrix.target }}/roster
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
           path: |
@@ -81,6 +81,8 @@ jobs:
     # A Mac builds the desktop app for macOS and Linux, as bun run release:local does.
     runs-on: macos-15
     steps:
+      # Its own cache folder, so a half-extracted download from another run is never reused.
+      - run: echo "ELECTRON_BUILDER_CACHE=$RUNNER_TEMP/electron-builder" >> "$GITHUB_ENV"
       - uses: actions/checkout@v6
         with:
           repository: decimozs/roster
@@ -91,8 +93,15 @@ jobs:
         with:
           bun-version: "1.5.0"
       - run: bun install --frozen-lockfile
-      - run: bun run package:desktop
-      - uses: actions/upload-artifact@v4
+      # electron-builder sometimes loses a tool it is still unpacking. A second try starts clean.
+      - name: Package the desktop app
+        run: |
+          bun run package:desktop || {
+            echo "::warning::Packaging failed once. Trying again with an empty cache."
+            rm -rf "$ELECTRON_BUILDER_CACHE"
+            bun run package:desktop
+          }
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop
           path: |
@@ -102,8 +111,10 @@ jobs:
             dist/desktop-release/Roster.png
             dist/desktop-release/SHA256SUMS
           if-no-files-found: error
+  # The CLI goes out as soon as its builds pass. The desktop app follows in publish-desktop,
+  # so a Mac runner that GitHub can't find doesn't hold back the command.
   publish:
-    needs: [resolve, build, desktop]
+    needs: [resolve, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -113,25 +124,51 @@ jobs:
           repository: decimozs/roster
           ref: ${{ needs.resolve.outputs.sha }}
           token: ${{ secrets.SOURCE_TOKEN }}
+          # The notes need the commits and tags since the release before this one.
+          fetch-depth: 0
           persist-credentials: false
-          sparse-checkout: install.sh
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - name: Write the release notes
+        run: bun .agents/skills/release/scripts/release.ts --until "$TAG" --json | jq -r .notes > notes.md
+      - uses: actions/download-artifact@v8
         with:
           path: builds
-      - name: Publish the release
+          pattern: "*-*"
+      - name: Publish the command
         run: |
-          # One SHA256SUMS lists every file, so install.sh can check the desktop app too.
           cat builds/*/SHA256SUMS > SHA256SUMS
-          set -- install.sh SHA256SUMS builds/*/*.tar.gz builds/desktop/Roster*
+          set -- install.sh SHA256SUMS builds/*/*.tar.gz
           # A release published with bun run release:local gets these files in place of its own.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Keep the desktop lines that release:local or an earlier run already listed.
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --output old-sums
+            grep -E ' Roster' old-sums >> SHA256SUMS || true
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$@"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "Roster $TAG" \
-              --notes "Follow the [quick start](https://roster.marlonmartin.com/docs/quick-start/)." \
-              "$@"
+              --title "Roster $TAG" --notes-file notes.md "$@"
           fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+  publish-desktop:
+    needs: [resolve, desktop, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop
+          path: desktop
+      - name: Add the desktop app to the release
+        run: |
+          # One SHA256SUMS lists every file, so install.sh --desktop can check the app too.
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --output old-sums
+          grep -vE ' Roster' old-sums > SHA256SUMS || true
+          cat desktop/SHA256SUMS >> SHA256SUMS
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS desktop/Roster*
         env:
           GH_TOKEN: ${{ github.token }}

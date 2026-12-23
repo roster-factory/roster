@@ -1,0 +1,35 @@
+# Starts the failed jobs of a Release or CI run again when GitHub never gave them a runner,
+# which happens when hosted Macs are busy. Those jobs end as cancelled while the run fails. A
+# newer CI run that replaces an older one leaves it cancelled, not failed, so that one is left
+# alone, and so is a run where a job ran and failed. Edit this file in
+# the source repository, under .github/org/roster.
+name: Retry
+run-name: Retry ${{ github.event.workflow_run.display_title }}
+on:
+  workflow_run:
+    workflows: [Release, CI]
+    types: [completed]
+permissions:
+  actions: write
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run the cancelled jobs again
+        run: |
+          jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | "\(.conclusion) \(.name)"')"
+          echo "$jobs"
+          # A job that ran and failed means a real problem, so only cancelled jobs count.
+          if echo "$jobs" | grep -q '^failure '; then
+            echo "A job failed on its own, so the run stays failed." && exit 0
+          fi
+          if ! echo "$jobs" | grep -q '^cancelled '; then
+            echo "No job was cancelled." && exit 0
+          fi
+          gh run rerun "$RUN" --repo "$GITHUB_REPOSITORY" --failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
