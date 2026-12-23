@@ -66,12 +66,15 @@ jobs:
           bun-version: "1.5.0"
       - run: bun install --frozen-lockfile
       - run: bun lint
-      - run: bun fmt --check .agents AGENTS.md apps/cli apps/desktop apps/www/src/content/docs README.md package.json
+      - run: bun fmt --check .agents AGENTS.md apps/cli apps/desktop apps/api packages apps/www/src/content/docs README.md package.json
       - run: bun --cwd apps/cli check
       - run: bun --cwd apps/desktop check
+      - run: bun --cwd apps/api check
+      - run: bun --cwd packages/db check
       # These tests start the CLI many times, which is slow on a busy runner.
       - run: bun test apps/cli --timeout 20000
       - run: bun test apps/www
+      - run: bun test apps/api packages
       - run: bun run test:package
       - run: bun run build:release
       - run: bun run test:install
