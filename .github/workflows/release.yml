@@ -122,6 +122,23 @@ jobs:
             rm -rf "$ELECTRON_BUILDER_CACHE"
             bun run package:desktop
           }
+      # Open the app from its DMG once, as a person would, so a broken bundle never ships.
+      - name: Start the macOS app from its DMG
+        env:
+          ROSTER_USER_DATA: ${{ runner.temp }}/user-data
+        run: |
+          mount="$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" dist/desktop-release/Roster-mac-arm64.dmg
+          app=$(find "$mount" -maxdepth 1 -name '*.app' | head -1)
+          "$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)" &
+          pid=$!
+          sleep 15
+          alive=0
+          kill -0 "$pid" 2>/dev/null && alive=1
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          hdiutil detach "$mount"
+          test "$alive" = 1 || { echo "::error::The macOS app quit within 15 seconds."; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: desktop
@@ -174,8 +191,54 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+  # Installs the Linux packages on fresh runners and starts each one, so a missing library or
+  # a newer glibc than Ubuntu LTS has fails here instead of on a user's computer.
+  verify-desktop:
+    needs: desktop
+    env:
+      # Its own app data, which also skips the lock that allows one copy of the app at a time.
+      ROSTER_USER_DATA: /tmp/roster-user-data
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, appimage: x86_64, runner: ubuntu-24.04 }
+          - { arch: arm64, appimage: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop
+          path: desktop
+      - name: Install the .deb with apt
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb "./desktop/Roster-linux-${{ matrix.arch }}.deb"
+          if ldd /opt/Roster/roster-desktop | grep 'not found'; then
+            echo "::error::The .deb doesn't depend on every library the app loads." && exit 1
+          fi
+      - name: Check the glibc it needs
+        run: |
+          # Ubuntu 24.04 has glibc 2.39. Anything newer leaves its users unable to start the app.
+          need=$(find /opt/Roster -type f \( -perm -u+x -o -name '*.so*' \) -exec objdump -T {} + 2>/dev/null |
+            grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
+          echo "The app needs glibc $need."
+          if [ "$(printf '%s\n2.39\n' "$need" | sort -V | tail -1)" != 2.39 ]; then
+            echo "::error::The app needs glibc $need, newer than the 2.39 in Ubuntu 24.04." && exit 1
+          fi
+      - name: Start the app from the .deb
+        run: |
+          status=0
+          xvfb-run -a timeout 15 /opt/Roster/roster-desktop --no-sandbox || status=$?
+          test "$status" = 124 || { echo "::error::The app quit with $status within 15 seconds."; exit 1; }
+      - name: Start the AppImage
+        run: |
+          image="desktop/Roster-linux-${{ matrix.appimage }}.AppImage"
+          chmod +x "$image"
+          status=0
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a timeout 30 "$image" --no-sandbox || status=$?
+          test "$status" = 124 || { echo "::error::The AppImage quit with $status within 30 seconds."; exit 1; }
   publish-desktop:
-    needs: [resolve, desktop, publish]
+    needs: [resolve, desktop, verify-desktop, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
