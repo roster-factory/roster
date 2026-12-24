@@ -274,8 +274,68 @@ jobs:
           status=0
           APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a timeout 30 "$image" --no-sandbox || status=$?
           test "$status" = 124 || { echo "::error::The AppImage quit with $status within 30 seconds."; exit 1; }
+  # electron-builder needs Windows to set the app's icon and version in Roster.exe, so a
+  # Windows runner builds both installers.
+  desktop-windows:
+    needs: [resolve, check, build]
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: echo "ELECTRON_BUILDER_CACHE=$env:RUNNER_TEMP\electron-builder" >> $env:GITHUB_ENV
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - name: Package the desktop app
+        run: bun run package:desktop:windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-windows
+          path: |
+            dist/desktop-release/Roster-win-*.exe
+            dist/desktop-release/SHA256SUMS
+          if-no-files-found: error
+  # Installs the app on fresh Windows runners for this user only, starts it, and removes it.
+  verify-desktop-windows:
+    needs: desktop-windows
+    strategy:
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-windows
+          path: desktop
+      - name: Install, start, and remove the app
+        env:
+          # Its own app data, which also skips the lock that allows one copy of the app at a time.
+          ROSTER_USER_DATA: ${{ runner.temp }}/user-data
+        run: |
+          $setup = Start-Process "desktop/Roster-win-${{ matrix.arch }}.exe" -ArgumentList "/S" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "The installer stopped with code $($setup.ExitCode)." }
+          $folder = Join-Path $env:LOCALAPPDATA "Programs\Roster"
+          $app = Start-Process (Join-Path $folder "Roster.exe") -PassThru
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) { throw "The app quit with code $($app.ExitCode) within 15 seconds." }
+          Stop-Process -Id $app.Id -Force
+          $remove = Start-Process (Join-Path $folder "Uninstall Roster.exe") -ArgumentList "/S", "_?=$folder" -Wait -PassThru
+          if ($remove.ExitCode -ne 0) { throw "The uninstaller stopped with code $($remove.ExitCode)." }
   publish-desktop:
-    needs: [resolve, desktop, verify-desktop, publish]
+    needs: [resolve, desktop, verify-desktop, desktop-windows, verify-desktop-windows, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -284,12 +344,18 @@ jobs:
         with:
           name: desktop
           path: desktop
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-windows
+          path: desktop-windows
       - name: Add the desktop app to the release
         run: |
-          # One SHA256SUMS lists every file, so install.sh --desktop can check the app too.
+          # One SHA256SUMS lists every file, so the installers can check the app too.
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --output old-sums
           grep -vE ' Roster' old-sums > SHA256SUMS || true
-          cat desktop/SHA256SUMS >> SHA256SUMS
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS desktop/Roster*
+          # Both lists name Roster.png, from the same icon.
+          cat desktop/SHA256SUMS desktop-windows/SHA256SUMS | sort -u -k2,2 >> SHA256SUMS
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS desktop/Roster* \
+            desktop-windows/Roster-win-*.exe
         env:
           GH_TOKEN: ${{ github.token }}
