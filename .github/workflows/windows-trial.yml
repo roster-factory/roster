@@ -18,8 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: windows-x64, runner: windows-latest }
-          - { target: windows-arm64, runner: windows-11-arm }
+          - { target: windows-x64, arch: x64, runner: windows-latest }
+          - { target: windows-arm64, arch: arm64, runner: windows-11-arm }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -61,11 +61,38 @@ jobs:
       - name: Package check
         continue-on-error: true
         run: bun run test:package
+      - name: Desktop tests
+        continue-on-error: true
+        run: bun run test:desktop
+      - name: Build the desktop app
+        continue-on-error: true
+        working-directory: apps/desktop
+        run: |
+          bun build.ts
+          bun x electron-builder --win --${{ matrix.arch }}
+          bun sums.ts
+      - name: Install and start the desktop app
+        continue-on-error: true
+        env:
+          ROSTER_USER_DATA: ${{ runner.temp }}/user-data
+        run: |
+          $setup = Start-Process dist/desktop-release/Roster-win-${{ matrix.arch }}.exe -ArgumentList "/S" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "The installer stopped with code $($setup.ExitCode)." }
+          $folder = Join-Path $env:LOCALAPPDATA "Programs\Roster"
+          Get-ChildItem $folder | Select-Object -First 20 Name
+          $app = Start-Process (Join-Path $folder "Roster.exe") -PassThru
+          Start-Sleep -Seconds 15
+          if ($app.HasExited) { throw "The app quit with code $($app.ExitCode) within 15 seconds." }
+          Stop-Process -Id $app.Id -Force
+          $remove = Start-Process (Join-Path $folder "Uninstall Roster.exe") -ArgumentList "/S", "_?=$folder" -Wait -PassThru
+          if ($remove.ExitCode -ne 0) { throw "The uninstaller stopped with code $($remove.ExitCode)." }
       - name: Install check
         continue-on-error: true
         run: bun run test:install
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: dist/release/*.zip
+          path: |
+            dist/release/*.zip
+            dist/desktop-release/*.exe
           if-no-files-found: warn
