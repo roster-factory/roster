@@ -69,7 +69,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           bun build.ts
-          bun x electron-builder --win --${{ matrix.arch }}
+          bun x electron-builder --win --${{ matrix.arch }} -c.extraMetadata.name=roster
           bun sums.ts
       - name: Install and start the desktop app
         continue-on-error: true
@@ -79,7 +79,7 @@ jobs:
           $setup = Start-Process dist/desktop-release/Roster-win-${{ matrix.arch }}.exe -ArgumentList "/S" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "The installer stopped with code $($setup.ExitCode)." }
           $folder = Join-Path $env:LOCALAPPDATA "Programs\Roster"
-          Get-ChildItem $folder | Select-Object -First 20 Name
+          Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs") | Select-Object Name
           $app = Start-Process (Join-Path $folder "Roster.exe") -PassThru
           Start-Sleep -Seconds 15
           if ($app.HasExited) { throw "The app quit with code $($app.ExitCode) within 15 seconds." }
