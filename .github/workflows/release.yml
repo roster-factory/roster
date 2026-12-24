@@ -51,6 +51,8 @@ jobs:
           - { target: darwin-x64, runner: ubuntu-24.04, test: false }
           - { target: linux-arm64, runner: ubuntu-24.04-arm, test: true }
           - { target: linux-x64, runner: ubuntu-24.04, test: true }
+          - { target: windows-arm64, runner: ubuntu-24.04, test: false }
+          - { target: windows-x64, runner: ubuntu-24.04, test: false }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -79,8 +81,43 @@ jobs:
           name: ${{ matrix.target }}
           path: |
             dist/release/*.tar.gz
+            dist/release/*.zip
             dist/release/SHA256SUMS
           if-no-files-found: error
+  # Bun builds roster.exe on Linux. Windows runners try it and install.ps1 before the release.
+  windows:
+    needs: [resolve, build]
+    strategy:
+      matrix:
+        include:
+          - { target: windows-x64, runner: windows-2025 }
+          - { target: windows-arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.target }}
+          path: dist/release
+      - name: Test roster.exe and install.ps1
+        run: |
+          Copy-Item install.ps1, install.sh dist/release/
+          Expand-Archive dist/release/roster-${{ matrix.target }}.zip dist/release/${{ matrix.target }}
+          bun apps/cli/tests/golden/run.ts --binary
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          bun run test:install
   desktop:
     needs: [resolve, check, build]
     # A Mac tests the macOS executables, then builds the desktop app for macOS and Linux, as
@@ -152,7 +189,7 @@ jobs:
   # The CLI goes out as soon as its builds pass. The desktop app follows in publish-desktop,
   # so a Mac runner that GitHub can't find doesn't hold back the command.
   publish:
-    needs: [resolve, check, build]
+    needs: [resolve, check, build, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -177,7 +214,7 @@ jobs:
       - name: Publish the command
         run: |
           cat builds/*/SHA256SUMS > SHA256SUMS
-          set -- install.sh SHA256SUMS builds/*/*.tar.gz
+          set -- install.sh install.ps1 SHA256SUMS builds/*/*.tar.gz builds/*/*.zip
           # A release published with bun run release:local gets these files in place of its own.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # Keep the desktop lines that release:local or an earlier run already listed.
