@@ -1,0 +1,68 @@
+# A trial of Roster on Windows: builds roster.exe and runs the tests on Windows runners, to list
+# what needs fixing before Windows is supported. Every step runs even when an earlier one fails.
+# Edit this file in the source repository, under .github/org/roster. Start it with:
+#   gh workflow run windows-trial.yml -R roster-factory/roster -f sha=<commit>
+name: Windows trial
+run-name: Windows trial ${{ inputs.sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full commit SHA to try
+        required: true
+permissions:
+  contents: read
+jobs:
+  trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: windows-x64, runner: windows-latest }
+          - { target: windows-arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BIN: dist/release/${{ matrix.target }}/roster.exe
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ inputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - name: Build roster.exe
+        run: bun run build:release ${{ matrix.target }}
+      - name: Run roster.exe
+        continue-on-error: true
+        run: |
+          & $env:BIN --version
+          & $env:BIN init --json
+          & $env:BIN doctor --json
+        env:
+          ROSTER_HOME: ${{ runner.temp }}/roster-home
+      - name: CLI tests
+        continue-on-error: true
+        run: bun test apps/cli --timeout 30000
+      - name: Golden dataset from source
+        continue-on-error: true
+        run: bun run test:golden
+      - name: Golden dataset with roster.exe
+        continue-on-error: true
+        run: bun apps/cli/tests/golden/run.ts --binary
+        env:
+          ROSTER_BIN: ${{ env.BIN }}
+      - name: Package check
+        continue-on-error: true
+        run: bun run test:package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: dist/release/*.zip
+          if-no-files-found: warn
