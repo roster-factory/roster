@@ -88,8 +88,7 @@ jobs:
         with:
           node-version: "24"
       - run: bun --cwd apps/www run build
-  # The desktop app's tests, split across runners, on Linux and Windows. Windows is new, so
-  # for now its failures show without failing the run.
+  # The desktop app's tests, split across runners, on Linux and Windows.
   desktop:
     strategy:
       fail-fast: false
@@ -97,7 +96,6 @@ jobs:
         os: [ubuntu-latest, windows-2025]
         shard: [1, 2, 3]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'windows-2025' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
@@ -134,7 +132,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-2025]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'windows-2025' }}
     timeout-minutes: 20
     defaults:
       run:
