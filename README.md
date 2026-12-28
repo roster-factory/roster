@@ -21,30 +21,30 @@ other's work. You make the calls that need a person.
   answer while they work on others.
 - **Agents learn.** A miss becomes a short memory that later sessions receive when they claim a
   ticket.
-- **Watch it live.** The Roster desktop app shows a read-only board that updates as your agents work.
+- **One app for all of it.** Watch the board, chat with your agents, and answer what needs you.
 
-Roster is one command that keeps its data in a local SQLite database. It never starts agents.
-It works with any coding agent that can run a shell command, such as Claude Code, Codex,
-Cursor, Gemini CLI, OpenCode, and GitHub Copilot.
+Use Roster through the desktop app, or headless with the `roster` command alone. Both keep their
+data in a local SQLite database. The command never starts agents. The app can start them for you
+while it's open, using Claude Code. Headless, Roster works with any coding agent that can run a
+shell command, such as Claude Code, Codex, Cursor, Gemini CLI, OpenCode, and GitHub Copilot.
 
 ## Install
 
 Roster is in beta. This repository holds the downloads in
-[Releases](https://github.com/roster-factory/roster/releases). Install it on macOS or Linux, or
-inside WSL on Windows:
-
-```sh
-curl -fsSL https://github.com/roster-factory/roster/releases/latest/download/install.sh | sh
-```
-
-To update, run `roster upgrade`. Add `--desktop` to update the app too.
+[Releases](https://github.com/roster-factory/roster/releases).
 
 ### Desktop app
 
-The desktop app shows the board as your agents work. Install it with the `roster` command:
+On macOS or Linux, run this. It installs the app and the `roster` command together:
 
 ```sh
 curl -fsSL https://github.com/roster-factory/roster/releases/latest/download/install.sh | sh -s -- --desktop
+```
+
+On Windows, run this in PowerShell:
+
+```powershell
+$env:ROSTER_DESKTOP = 1; irm https://github.com/roster-factory/roster/releases/latest/download/install.ps1 | iex
 ```
 
 Or download it:
@@ -55,10 +55,29 @@ Or download it:
 | macOS, Intel      | [Roster-mac-x64.dmg](https://github.com/roster-factory/roster/releases/latest/download/Roster-mac-x64.dmg)                                                                                                     |
 | Linux x64         | [AppImage](https://github.com/roster-factory/roster/releases/latest/download/Roster-linux-x86_64.AppImage) or [.deb](https://github.com/roster-factory/roster/releases/latest/download/Roster-linux-amd64.deb) |
 | Linux Arm         | [AppImage](https://github.com/roster-factory/roster/releases/latest/download/Roster-linux-arm64.AppImage) or [.deb](https://github.com/roster-factory/roster/releases/latest/download/Roster-linux-arm64.deb)  |
+| Windows x64       | [Roster-win-x64.exe](https://github.com/roster-factory/roster/releases/latest/download/Roster-win-x64.exe)                                                                                                     |
+| Windows Arm       | [Roster-win-arm64.exe](https://github.com/roster-factory/roster/releases/latest/download/Roster-win-arm64.exe)                                                                                                 |
 
 The macOS app isn't signed by Apple yet, so macOS blocks a downloaded copy the first time you
 open it. Open System Settings, go to Privacy & Security, and click Open Anyway next to Roster.
-The install command avoids this.
+The install command avoids this. The Windows app isn't signed either: if Windows warns about the installer, choose **More info**,
+then **Run anyway**.
+
+### Headless
+
+Install the command on its own on macOS or Linux:
+
+```sh
+curl -fsSL https://github.com/roster-factory/roster/releases/latest/download/install.sh | sh
+```
+
+On Windows, run this in PowerShell:
+
+```powershell
+irm https://github.com/roster-factory/roster/releases/latest/download/install.ps1 | iex
+```
+
+To update, run `roster upgrade`. Add `--desktop` to update the app too.
 
 ## Get started
 

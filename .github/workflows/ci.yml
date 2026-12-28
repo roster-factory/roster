@@ -34,6 +34,8 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # A hung step ends here, not after GitHub's six hours.
+    timeout-minutes: 20
     steps:
       - name: Wait for the push to reach the source repository
         run: |
@@ -81,15 +83,100 @@ jobs:
       - run: bun run test:golden
       # A release runs the scenario with the built executable, so check that here too.
       - run: bun apps/cli/tests/golden/run.ts --binary
-      # Electron needs a display, so the desktop tests run in a virtual one.
-      - run: xvfb-run -a bun run test:desktop
       - run: bun run check:docs
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
       - run: bun --cwd apps/www run build
+  # The desktop app's tests, split across runners, on Linux and Windows. Windows is new, so
+  # for now its failures show without failing the run.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+        shard: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-2025' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ inputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      # Electron needs a display, so the tests run in a virtual one.
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a bun run test:desktop --shard=${{ matrix.shard }}/3
+      # Windows can't run the command from source, so the app gets the roster.exe.
+      - if: runner.os == 'Windows'
+        run: |
+          bun run build:release windows-x64
+          bun run test:desktop --shard=${{ matrix.shard }}/3
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-failures-${{ matrix.os }}-${{ matrix.shard }}
+          path: dist/desktop/failures
+          if-no-files-found: ignore
+          retention-days: 7
+  # Packages the app as a release would and opens it, so a bundle that only works from source
+  # is found before a release.
+  package:
+    if: inputs.ref == 'main' || startsWith(inputs.ref, 'v')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-2025' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ inputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
+      - name: Package and open the app
+        run: |
+          (cd apps/desktop && bun build.ts)
+          if [ "$RUNNER_OS" = Windows ]; then
+            bun run build:release windows-x64
+            (cd apps/desktop && bunx electron-builder --win --x64 --dir -c.extraMetadata.name=roster)
+            ROSTER_APP="$PWD/dist/desktop-release/win-unpacked/Roster.exe" bun test apps/desktop/tests/app-packaged.test.ts --timeout 180000
+          else
+            (cd apps/desktop && bunx electron-builder --linux --x64 --dir)
+            ROSTER_APP="$PWD/dist/desktop-release/linux-unpacked/roster-desktop" xvfb-run -a bun test apps/desktop/tests/app-packaged.test.ts --timeout 180000
+          fi
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-failures-${{ matrix.os }}
+          path: dist/desktop/failures
+          if-no-files-found: ignore
+          retention-days: 7
+  # One status on the commit, for all of the above.
+  report:
+    needs: [check, desktop, package]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: Report the result on the commit
-        if: always() && env.HAS_TOKEN == 'true'
+        if: env.HAS_TOKEN == 'true'
         run: |
           case "$RESULT" in
             success) state=success ;;
@@ -99,11 +186,11 @@ jobs:
           gh api "repos/$SOURCE/statuses/$SHA" --silent -f state="$state" -f context=CI -f target_url="$RUN"
         env:
           GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
-          RESULT: ${{ job.status }}
+          RESULT: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
   # After main passes, update the copies in this organization. See .github/org/publish.sh.
   publish:
-    needs: check
+    needs: [check, desktop, package]
     if: inputs.ref == 'main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     concurrency: publish-${{ matrix.name }}

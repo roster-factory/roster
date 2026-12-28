@@ -159,23 +159,16 @@ jobs:
             rm -rf "$ELECTRON_BUILDER_CACHE"
             bun run package:desktop
           }
-      # Open the app from its DMG once, as a person would, so a broken bundle never ships.
-      - name: Start the macOS app from its DMG
-        env:
-          ROSTER_USER_DATA: ${{ runner.temp }}/user-data
+      # Open the app from its DMG and wait for the board, so a broken bundle never ships.
+      - name: Test the macOS app from its DMG
         run: |
           mount="$RUNNER_TEMP/dmg"
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" dist/desktop-release/Roster-mac-arm64.dmg
-          app=$(find "$mount" -maxdepth 1 -name '*.app' | head -1)
-          "$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)" &
-          pid=$!
-          sleep 15
-          alive=0
-          kill -0 "$pid" 2>/dev/null && alive=1
-          kill "$pid" 2>/dev/null || true
-          wait "$pid" 2>/dev/null || true
+          status=0
+          ROSTER_APP="$mount/Roster.app/Contents/MacOS/Roster" \
+            bun test apps/desktop/tests/app-packaged.test.ts --timeout 180000 || status=$?
           hdiutil detach "$mount"
-          test "$alive" = 1 || { echo "::error::The macOS app quit within 15 seconds."; exit 1; }
+          exit "$status"
       - uses: actions/upload-artifact@v7
         with:
           name: desktop
@@ -231,7 +224,7 @@ jobs:
   # Installs the Linux packages on fresh runners and starts each one, so a missing library or
   # a newer glibc than Ubuntu LTS has fails here instead of on a user's computer.
   verify-desktop:
-    needs: desktop
+    needs: [resolve, desktop]
     env:
       # Its own app data, which also skips the lock that allows one copy of the app at a time.
       ROSTER_USER_DATA: /tmp/roster-user-data
@@ -242,6 +235,16 @@ jobs:
           - { arch: arm64, appimage: arm64, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: decimozs/roster
+          ref: ${{ needs.resolve.outputs.sha }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+      - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v8
         with:
           name: desktop
@@ -262,11 +265,10 @@ jobs:
           if [ "$(printf '%s\n2.39\n' "$need" | sort -V | tail -1)" != 2.39 ]; then
             echo "::error::The app needs glibc $need, newer than the 2.39 in Ubuntu 24.04." && exit 1
           fi
-      - name: Start the app from the .deb
-        run: |
-          status=0
-          xvfb-run -a timeout 15 /opt/Roster/roster-desktop --no-sandbox || status=$?
-          test "$status" = 124 || { echo "::error::The app quit with $status within 15 seconds."; exit 1; }
+      - name: Test the app from the .deb
+        run: xvfb-run -a bun test apps/desktop/tests/app-packaged.test.ts --timeout 180000
+        env:
+          ROSTER_APP: /opt/Roster/roster-desktop
       - name: Start the AppImage
         run: |
           image="desktop/Roster-linux-${{ matrix.appimage }}.AppImage"
